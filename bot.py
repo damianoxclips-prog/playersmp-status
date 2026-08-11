@@ -3,12 +3,22 @@ import discord
 from discord.ext import commands, tasks
 import aiohttp
 
+# ==========================================
+# KONFIGURACJA
+# ==========================================
+
 TOKEN = os.environ["DISCORD_TOKEN"]
 
-SERVER = "PlayerSMP.aternos.me"
+SERVER = "PlayerrSMP.aternos.me"
 
+# WSTAW TUTAJ ID SWOICH KANAŁÓW
 IP_CHANNEL_ID = 123456789012345678
-PLAYERS_CHANNEL_ID = 123456789012345678
+PLAYERS_CHANNEL_ID = 987654321098765432
+
+
+# ==========================================
+# DISCORD
+# ==========================================
 
 intents = discord.Intents.default()
 
@@ -18,7 +28,12 @@ bot = commands.Bot(
 )
 
 
+# ==========================================
+# SPRAWDZANIE MINECRAFTA
+# ==========================================
+
 async def get_server_status():
+
     url = f"https://api.mcsrvstat.us/3/{SERVER}"
 
     headers = {
@@ -26,88 +41,189 @@ async def get_server_status():
     }
 
     try:
+
         timeout = aiohttp.ClientTimeout(total=15)
 
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(url, headers=headers) as response:
+
+            async with session.get(
+                url,
+                headers=headers
+            ) as response:
 
                 print(f"API HTTP: {response.status}")
 
                 if response.status != 200:
-                    print("API nie odpowiedziało poprawnie.")
+                    print("❌ API nie odpowiedziało poprawnie.")
                     return None
 
                 data = await response.json()
 
-                print(f"API odpowiedź: {data}")
+                print("✅ Otrzymano odpowiedź API.")
 
                 return data
 
     except Exception as error:
-        print(f"Błąd API: {error}")
+
+        print(f"❌ Błąd API: {error}")
+
         return None
 
+
+# ==========================================
+# AKTUALIZACJA KANAŁÓW
+# ==========================================
 
 @tasks.loop(seconds=60)
 async def update_channels():
 
-    ip_channel = bot.get_channel(IP_CHANNEL_ID)
-    players_channel = bot.get_channel(PLAYERS_CHANNEL_ID)
+    print("🔄 Aktualizuję kanały...")
 
-    if ip_channel is None:
-        print("❌ Nie znaleziono kanału IP!")
+    try:
+
+        ip_channel = await bot.fetch_channel(
+            IP_CHANNEL_ID
+        )
+
+        players_channel = await bot.fetch_channel(
+            PLAYERS_CHANNEL_ID
+        )
+
+    except discord.NotFound:
+
+        print("❌ Nie znaleziono kanału. Sprawdź ID!")
         return
 
-    if players_channel is None:
-        print("❌ Nie znaleziono kanału graczy!")
+    except discord.Forbidden:
+
+        print("❌ Bot nie ma dostępu do kanału!")
         return
 
-    # IP
-    await ip_channel.edit(
-        name="🌐・ɪᴘ: ᴘʟᴀʏᴇʀsᴍᴘ.ᴀᴛᴇʀɴᴏs.ᴍᴇ"
-    )
+    except discord.HTTPException as error:
+
+        print(f"❌ Discord API error: {error}")
+        return
+
+    # ======================================
+    # KANAŁ IP
+    # ======================================
+
+    try:
+
+        await ip_channel.edit(
+            name="🌐・ɪᴘ: ᴘʟᴀʏᴇʀʀsᴍᴘ.ᴀᴛᴇʀɴᴏs.ᴍᴇ"
+        )
+
+        print("✅ Zmieniono kanał IP.")
+
+    except discord.Forbidden:
+
+        print("❌ Brak Manage Channels dla kanału IP!")
+
+    # ======================================
+    # SPRAWDZENIE SERWERA
+    # ======================================
 
     data = await get_server_status()
 
     if data is None:
-        await players_channel.edit(
-            name="👥・ɢʀᴀᴄᴢᴇ: ?"
-        )
+
+        try:
+
+            await players_channel.edit(
+                name="👥・ɢʀᴀᴄᴢᴇ: ?"
+            )
+
+        except discord.Forbidden:
+
+            print("❌ Brak Manage Channels dla kanału graczy!")
+
         return
+
+    # ======================================
+    # SERWER ONLINE
+    # ======================================
 
     if data.get("online") is True:
 
-        players = data.get("players", {})
-
-        online = players.get("online", 0)
-        maximum = players.get("max", 0)
-
-        await players_channel.edit(
-            name=f"👥・ɢʀᴀᴄᴢᴇ: {online}/{maximum}"
+        players = data.get(
+            "players",
+            {}
         )
 
-        print(f"🟢 Gracze: {online}/{maximum}")
+        online = players.get(
+            "online",
+            0
+        )
+
+        maximum = players.get(
+            "max",
+            0
+        )
+
+        try:
+
+            await players_channel.edit(
+                name=f"👥・ɢʀᴀᴄᴢᴇ: {online}/{maximum}"
+            )
+
+            print(
+                f"🟢 SERWER ONLINE | GRACZE: {online}/{maximum}"
+            )
+
+        except discord.Forbidden:
+
+            print(
+                "❌ Brak Manage Channels dla kanału graczy!"
+            )
+
+    # ======================================
+    # SERWER OFFLINE
+    # ======================================
 
     else:
 
-        await players_channel.edit(
-            name="👥・ɢʀᴀᴄᴢᴇ: 0"
-        )
+        try:
 
-        print("🔴 Minecraft jest offline")
+            await players_channel.edit(
+                name="👥・ɢʀᴀᴄᴢᴇ: 0"
+            )
 
+            print("🔴 SERWER OFFLINE")
+
+        except discord.Forbidden:
+
+            print(
+                "❌ Brak Manage Channels dla kanału graczy!"
+            )
+
+
+# ==========================================
+# BOT GOTOWY
+# ==========================================
 
 @bot.event
 async def on_ready():
 
-    print("--------------------------------")
+    print("--------------------------------------")
     print(f"🤖 Bot: {bot.user}")
     print(f"🌐 Minecraft: {SERVER}")
-    print("🟢 Bot działa!")
-    print("--------------------------------")
+    print(f"🆔 Bot ID: {bot.user.id}")
+    print("🟢 BOT DZIAŁA!")
+    print("--------------------------------------")
 
     if not update_channels.is_running():
         update_channels.start()
 
+
+# ==========================================
+# START
+# ==========================================
+
+if not TOKEN:
+
+    raise RuntimeError(
+        "❌ Brakuje DISCORD_TOKEN w Railway!"
+    )
 
 bot.run(TOKEN)
