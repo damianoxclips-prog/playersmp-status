@@ -3,12 +3,21 @@ import aiohttp
 import discord
 from discord.ext import commands, tasks
 
+# ==========================================
+# KONFIGURACJA
+# ==========================================
+
 TOKEN = os.environ["DISCORD_TOKEN"]
 
 SERVER = "PlayerrSMP.aternos.me:57976"
 
 IP_CHANNEL_ID = 1536732447440511027
 PLAYERS_CHANNEL_ID = 1536733649183973396
+
+
+# ==========================================
+# DISCORD
+# ==========================================
 
 intents = discord.Intents.default()
 
@@ -17,6 +26,10 @@ bot = commands.Bot(
     intents=intents
 )
 
+
+# ==========================================
+# SPRAWDZANIE MINECRAFTA
+# ==========================================
 
 async def get_server_status():
 
@@ -36,10 +49,16 @@ async def get_server_status():
 
             async with session.get(url) as response:
 
-                print(f"MCSTATUS HTTP: {response.status}")
+                print(
+                    f"MCSTATUS HTTP: {response.status}"
+                )
 
                 if response.status != 200:
-                    print("❌ mcstatus.io zwróciło błąd")
+
+                    print(
+                        "❌ mcstatus.io zwróciło błąd."
+                    )
+
                     return None
 
                 data = await response.json()
@@ -53,10 +72,16 @@ async def get_server_status():
 
     except Exception as error:
 
-        print(f"❌ Błąd mcstatus.io: {error}")
+        print(
+            f"❌ Błąd mcstatus.io: {error}"
+        )
 
         return None
 
+
+# ==========================================
+# POBIERANIE KANAŁÓW
+# ==========================================
 
 async def get_channels():
 
@@ -74,47 +99,81 @@ async def get_channels():
 
     except discord.NotFound:
 
-        print("❌ Nie znaleziono kanału!")
+        print(
+            "❌ Nie znaleziono kanału!"
+        )
+
         return None, None
 
     except discord.Forbidden:
 
-        print("❌ Bot nie ma dostępu do kanału!")
+        print(
+            "❌ Bot nie ma dostępu do kanału!"
+        )
+
         return None, None
 
-    except Exception as error:
+    except discord.HTTPException as error:
 
-        print(f"❌ Discord error: {error}")
+        print(
+            f"❌ Discord API error: {error}"
+        )
+
         return None, None
 
+
+# ==========================================
+# AKTUALIZACJA GRACZY
+# ==========================================
 
 @tasks.loop(seconds=300)
 async def update_players():
 
-    print("🔄 Sprawdzam graczy...")
+    print(
+        "🔄 Sprawdzam graczy..."
+    )
 
-    ip_channel, players_channel = await get_channels()
+    ip_channel, players_channel = (
+        await get_channels()
+    )
 
     if players_channel is None:
+
         return
 
     data = await get_server_status()
 
+    # ======================================
+    # BRAK ODPOWIEDZI
+    # ======================================
+
     if data is None:
 
-        print("🔴 Brak odpowiedzi serwera")
+        new_name = "👥・ɢʀᴀᴄᴢᴇ: offline"
 
-        try:
+        if players_channel.name != new_name:
 
-            await players_channel.edit(
-                name="👥・ɢʀᴀᴄᴢᴇ: offline"
-            )
+            try:
 
-        except discord.HTTPException as error:
+                await players_channel.edit(
+                    name=new_name
+                )
 
-            print(f"❌ Discord: {error}")
+                print(
+                    f"✅ Zmieniono kanał na: {new_name}"
+                )
+
+            except discord.HTTPException as error:
+
+                print(
+                    f"❌ Discord: {error}"
+                )
 
         return
+
+    # ======================================
+    # SERWER ONLINE
+    # ======================================
 
     if data.get("online") is True:
 
@@ -133,67 +192,151 @@ async def update_players():
             0
         )
 
-        try:
+        new_name = (
+            f"👥・ɢʀᴀᴄᴢᴇ: "
+            f"{online}/{maximum}"
+        )
 
-            await players_channel.edit(
-                name=f"👥・ɢʀᴀᴄᴢᴇ: {online}/{maximum}"
-            )
+        if players_channel.name != new_name:
+
+            try:
+
+                await players_channel.edit(
+                    name=new_name
+                )
+
+                print(
+                    f"✅ Zmieniono kanał na: {new_name}"
+                )
+
+            except discord.HTTPException as error:
+
+                print(
+                    f"❌ Discord: {error}"
+                )
+
+        else:
 
             print(
-                f"🟢 ONLINE | GRACZE: "
-                f"{online}/{maximum}"
+                f"ℹ️ Kanał już ma nazwę: {new_name}"
             )
 
-        except discord.HTTPException as error:
-
-            print(f"❌ Discord: {error}")
+    # ======================================
+    # SERWER OFFLINE
+    # ======================================
 
     else:
 
-        print("🔴 SERWER OFFLINE")
+        print(
+            "🔴 SERWER OFFLINE"
+        )
 
-        try:
+        new_name = (
+            "👥・ɢʀᴀᴄᴢᴇ: offline"
+        )
 
-            await players_channel.edit(
-                name="👥・ɢʀᴀᴄᴢᴇ: offline"
-            )
+        if players_channel.name != new_name:
 
-        except discord.HTTPException as error:
+            try:
 
-            print(f"❌ Discord: {error}")
+                await players_channel.edit(
+                    name=new_name
+                )
 
+                print(
+                    f"✅ Zmieniono kanał na: {new_name}"
+                )
+
+            except discord.HTTPException as error:
+
+                print(
+                    f"❌ Discord: {error}"
+                )
+
+
+# ==========================================
+# BOT GOTOWY
+# ==========================================
 
 @bot.event
 async def on_ready():
 
-    print("--------------------------------")
-    print(f"🤖 Bot: {bot.user}")
-    print(f"🌐 Serwer: {SERVER}")
-    print("🟢 BOT DZIAŁA!")
-    print("--------------------------------")
+    print(
+        "--------------------------------"
+    )
 
-    # IP ustawiamy tylko raz
-    ip_channel, players_channel = await get_channels()
+    print(
+        f"🤖 Bot: {bot.user}"
+    )
+
+    print(
+        f"🌐 Serwer: {SERVER}"
+    )
+
+    print(
+        "🟢 BOT DZIAŁA!"
+    )
+
+    print(
+        "--------------------------------"
+    )
+
+    # ======================================
+    # KANAŁ IP — USTAWIAMY TYLKO RAZ
+    # ======================================
+
+    ip_channel, players_channel = (
+        await get_channels()
+    )
 
     if ip_channel:
 
-        try:
+        new_ip_name = (
+            "🌐・ɪᴘ: ᴘʟᴀʏᴇʀʀsᴍᴘ.ᴀᴛᴇʀɴᴏs.ᴍᴇ"
+        )
 
-            await ip_channel.edit(
-                name="🌐・ɪᴘ: ᴘʟᴀʏᴇʀʀsᴍᴘ.ᴀᴛᴇʀɴᴏs.ᴍᴇ"
-            )
+        if ip_channel.name != new_ip_name:
 
-            print("✅ Kanał IP ustawiony.")
+            try:
 
-        except discord.HTTPException as error:
+                await ip_channel.edit(
+                    name=new_ip_name
+                )
+
+                print(
+                    "✅ Kanał IP ustawiony."
+                )
+
+            except discord.HTTPException as error:
+
+                print(
+                    f"❌ Nie można zmienić kanału IP: "
+                    f"{error}"
+                )
+
+        else:
 
             print(
-                f"❌ Nie można zmienić kanału IP: {error}"
+                "ℹ️ Kanał IP już jest ustawiony."
             )
+
+    # ======================================
+    # START
+    # ======================================
 
     if not update_players.is_running():
 
         update_players.start()
 
+
+# ==========================================
+# START BOTA
+# ==========================================
+
+if not TOKEN:
+
+    raise RuntimeError(
+        "❌ Brakuje DISCORD_TOKEN w Railway!"
+    )
 
 bot.run(TOKEN)
