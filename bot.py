@@ -9,7 +9,7 @@ import aiohttp
 
 TOKEN = os.environ["DISCORD_TOKEN"]
 
-SERVER = "PlayerrSMP.aternos.me"
+SERVER = "PlayerrSMP.aternos.me:57976"
 
 IP_CHANNEL_ID = 1536732447440511027
 PLAYERS_CHANNEL_ID = 1536733649183973396
@@ -40,9 +40,11 @@ async def get_server_status():
     }
 
     try:
+
         timeout = aiohttp.ClientTimeout(total=15)
 
         async with aiohttp.ClientSession(timeout=timeout) as session:
+
             async with session.get(
                 url,
                 headers=headers
@@ -61,7 +63,9 @@ async def get_server_status():
                 return data
 
     except Exception as error:
+
         print(f"❌ Błąd API: {error}")
+
         return None
 
 
@@ -75,19 +79,31 @@ async def update_channels():
     print("🔄 Aktualizuję kanały...")
 
     try:
-        ip_channel = await bot.fetch_channel(IP_CHANNEL_ID)
-        players_channel = await bot.fetch_channel(PLAYERS_CHANNEL_ID)
+
+        ip_channel = await bot.fetch_channel(
+            IP_CHANNEL_ID
+        )
+
+        players_channel = await bot.fetch_channel(
+            PLAYERS_CHANNEL_ID
+        )
 
     except discord.NotFound:
+
         print("❌ Nie znaleziono kanału. Sprawdź ID!")
+
         return
 
     except discord.Forbidden:
+
         print("❌ Bot nie ma dostępu do kanału!")
+
         return
 
     except discord.HTTPException as error:
+
         print(f"❌ Discord API error: {error}")
+
         return
 
     # ======================================
@@ -95,6 +111,7 @@ async def update_channels():
     # ======================================
 
     try:
+
         await ip_channel.edit(
             name="🌐・ɪᴘ: ᴘʟᴀʏᴇʀʀsᴍᴘ.ᴀᴛᴇʀɴᴏs.ᴍᴇ"
         )
@@ -102,7 +119,9 @@ async def update_channels():
         print("✅ Kanał IP został zaktualizowany.")
 
     except discord.Forbidden:
-        print("❌ Bot nie ma Manage Channels dla kanału IP!")
+
+        print("❌ Brak Manage Channels dla kanału IP!")
+
         return
 
     # ======================================
@@ -114,11 +133,16 @@ async def update_channels():
     if data is None:
 
         try:
+
             await players_channel.edit(
                 name="👥・ɢʀᴀᴄᴢᴇ: ?"
             )
+
         except discord.Forbidden:
-            print("❌ Bot nie ma Manage Channels dla kanału graczy!")
+
+            print(
+                "❌ Brak Manage Channels dla kanału graczy!"
+            )
 
         return
 
@@ -128,12 +152,23 @@ async def update_channels():
 
     if data.get("online") is True:
 
-        players = data.get("players", {})
+        players = data.get(
+            "players",
+            {}
+        )
 
-        online = players.get("online", 0)
-        maximum = players.get("max", 0)
+        online = players.get(
+            "online",
+            0
+        )
+
+        maximum = players.get(
+            "max",
+            0
+        )
 
         try:
+
             await players_channel.edit(
                 name=f"👥・ɢʀᴀᴄᴢᴇ: {online}/{maximum}"
             )
@@ -143,8 +178,9 @@ async def update_channels():
             )
 
         except discord.Forbidden:
+
             print(
-                "❌ Bot nie ma Manage Channels dla kanału graczy!"
+                "❌ Brak Manage Channels dla kanału graczy!"
             )
 
     # ======================================
@@ -154,6 +190,7 @@ async def update_channels():
     else:
 
         try:
+
             await players_channel.edit(
                 name="👥・ɢʀᴀᴄᴢᴇ: 0"
             )
@@ -161,8 +198,9 @@ async def update_channels():
             print("🔴 SERWER OFFLINE")
 
         except discord.Forbidden:
+
             print(
-                "❌ Bot nie ma Manage Channels dla kanału graczy!"
+                "❌ Brak Manage Channels dla kanału graczy!"
             )
 
 
@@ -181,6 +219,7 @@ async def on_ready():
     print("--------------------------------------")
 
     if not update_channels.is_running():
+
         update_channels.start()
 
 
@@ -189,6 +228,7 @@ async def on_ready():
 # ==========================================
 
 if not TOKEN:
+
     raise RuntimeError(
         "❌ Brakuje DISCORD_TOKEN w Railway!"
     )
