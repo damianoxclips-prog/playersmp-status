@@ -1,7 +1,10 @@
 import os
+import asyncio
+import json
+import struct
 import discord
 from discord.ext import commands, tasks
-import aiohttp
+
 
 # ==========================================
 # KONFIGURACJA
@@ -9,7 +12,8 @@ import aiohttp
 
 TOKEN = os.environ["DISCORD_TOKEN"]
 
-SERVER = "PlayerrSMP.aternos.me:57976"
+HOST = "PlayerrSMP.aternos.me"
+PORT = 57976
 
 IP_CHANNEL_ID = 1536732447440511027
 PLAYERS_CHANNEL_ID = 1536733649183973396
@@ -28,55 +32,239 @@ bot = commands.Bot(
 
 
 # ==========================================
-# SPRAWDZANIE MINECRAFTA
+# MINECRAFT VARINT
 # ==========================================
 
-async def get_server_status():
+def write_varint(value):
+    data = bytearray()
 
-    url = f"https://api.mcsrvstat.us/3/{SERVER}"
+    while True:
+        temp = value & 0x7F
+        value >>= 7
 
-    headers = {
-        "User-Agent": "PlayerSMP-Status-Bot/1.0"
-    }
+        if value != 0:
+            temp |= 0x80
+
+        data.append(temp)
+
+        if value == 0:
+            break
+
+    return bytes(data)
+
+
+async def read_varint(reader):
+    value = 0
+    position = 0
+
+    while True:
+        byte = await reader.readexactly(1)
+        byte = byte[0]
+
+        value |= (byte & 0x7F) << position
+
+        if not (byte & 0x80):
+            break
+
+        position += 7
+
+        if position >= 35:
+            raise ValueError("VarInt jest za długi")
+
+    return value
+
+
+# ==========================================
+# STRING
+# ==========================================
+
+def write_string(text):
+    encoded = text.encode("utf-8")
+
+    return (
+        write_varint(len(encoded))
+        + encoded
+    )
+
+
+# ==========================================
+# MINECRAFT STATUS
+# ==========================================
+
+async def get_minecraft_status():
 
     try:
 
-        timeout = aiohttp.ClientTimeout(total=15)
+        print(
+            f"🔎 Sprawdzam {HOST}:{PORT}..."
+        )
 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(
+                HOST,
+                PORT
+            ),
+            timeout=10
+        )
 
-            async with session.get(
-                url,
-                headers=headers
-            ) as response:
+        # ----------------------------------
+        # HANDSHAKE
+        # ----------------------------------
 
-                print(f"API HTTP: {response.status}")
+        protocol_version = 767
 
-                if response.status != 200:
-                    print("❌ API nie odpowiedziało poprawnie.")
-                    return None
+        handshake_data = (
+            write_varint(0)
+            + write_varint(protocol_version)
+            + write_string(HOST)
+            + struct.pack(">H", PORT)
+            + write_varint(1)
+        )
 
-                data = await response.json()
+        handshake_packet = (
+            write_varint(len(handshake_data))
+            + handshake_data
+        )
 
-                print("✅ Otrzymano odpowiedź API.")
+        writer.write(handshake_packet)
 
-                return data
+        # ----------------------------------
+        # STATUS REQUEST
+        # ----------------------------------
+
+        status_request = write_varint(0)
+
+        writer.write(
+            write_varint(len(status_request))
+            + status_request
+        )
+
+        await writer.drain()
+
+        # ----------------------------------
+        # ODCZYT ODPOWIEDZI
+        # ----------------------------------
+
+        packet_length = await asyncio.wait_for(
+            read_varint(reader),
+            timeout=10
+        )
+
+        packet_data = await asyncio.wait_for(
+            reader.readexactly(packet_length),
+            timeout=10
+        )
+
+        # Pierwszy VarInt = packet ID
+        position = 0
+
+        packet_id = 0
+        shift = 0
+
+        while True:
+
+            byte = packet_data[position]
+            position += 1
+
+            packet_id |= (
+                (byte & 0x7F)
+                << shift
+            )
+
+            if not (byte & 0x80):
+                break
+
+            shift += 7
+
+        if packet_id != 0:
+
+            print(
+                f"❌ Nieprawidłowe Packet ID: {packet_id}"
+            )
+
+            writer.close()
+            await writer.wait_closed()
+
+            return None
+
+        # ----------------------------------
+        # STRING Z JSON
+        # ----------------------------------
+
+        json_length = 0
+        shift = 0
+
+        while True:
+
+            byte = packet_data[position]
+            position += 1
+
+            json_length |= (
+                (byte & 0x7F)
+                << shift
+            )
+
+            if not (byte & 0x80):
+                break
+
+            shift += 7
+
+        json_bytes = packet_data[
+            position:position + json_length
+        ]
+
+        data = json.loads(
+            json_bytes.decode("utf-8")
+        )
+
+        writer.close()
+
+        try:
+            await writer.wait_closed()
+        except:
+            pass
+
+        print("✅ Minecraft odpowiedział!")
+
+        return data
+
+    except asyncio.TimeoutError:
+
+        print(
+            "❌ Timeout — serwer nie odpowiedział."
+        )
+
+        return None
+
+    except ConnectionRefusedError:
+
+        print(
+            "❌ Połączenie odrzucone."
+        )
+
+        return None
 
     except Exception as error:
 
-        print(f"❌ Błąd API: {error}")
+        print(
+            f"❌ Błąd Minecraft: {error}"
+        )
 
         return None
 
 
 # ==========================================
-# AKTUALIZACJA KANAŁÓW
+# AKTUALIZACJA DISCORDA
 # ==========================================
 
 @tasks.loop(seconds=60)
 async def update_channels():
 
     print("🔄 Aktualizuję kanały...")
+
+    # --------------------------------------
+    # KANAŁY
+    # --------------------------------------
 
     try:
 
@@ -90,25 +278,23 @@ async def update_channels():
 
     except discord.NotFound:
 
-        print("❌ Nie znaleziono kanału. Sprawdź ID!")
+        print(
+            "❌ Nie znaleziono kanału."
+        )
 
         return
 
     except discord.Forbidden:
 
-        print("❌ Bot nie ma dostępu do kanału!")
+        print(
+            "❌ Bot nie ma dostępu do kanału."
+        )
 
         return
 
-    except discord.HTTPException as error:
-
-        print(f"❌ Discord API error: {error}")
-
-        return
-
-    # ======================================
-    # KANAŁ IP
-    # ======================================
+    # --------------------------------------
+    # IP
+    # --------------------------------------
 
     try:
 
@@ -116,92 +302,62 @@ async def update_channels():
             name="🌐・ɪᴘ: ᴘʟᴀʏᴇʀʀsᴍᴘ.ᴀᴛᴇʀɴᴏs.ᴍᴇ"
         )
 
-        print("✅ Kanał IP został zaktualizowany.")
+        print(
+            "✅ Kanał IP został zaktualizowany."
+        )
 
     except discord.Forbidden:
 
-        print("❌ Brak Manage Channels dla kanału IP!")
+        print(
+            "❌ Bot nie ma Manage Channels!"
+        )
 
         return
 
-    # ======================================
-    # SPRAWDZENIE SERWERA
-    # ======================================
+    # --------------------------------------
+    # MINECRAFT
+    # --------------------------------------
 
-    data = await get_server_status()
+    data = await get_minecraft_status()
 
     if data is None:
 
-        try:
+        await players_channel.edit(
+            name="👥・ɢʀᴀᴄᴢᴇ: offline"
+        )
 
-            await players_channel.edit(
-                name="👥・ɢʀᴀᴄᴢᴇ: ?"
-            )
-
-        except discord.Forbidden:
-
-            print(
-                "❌ Brak Manage Channels dla kanału graczy!"
-            )
+        print(
+            "🔴 SERWER OFFLINE / BRAK ODPOWIEDZI"
+        )
 
         return
 
-    # ======================================
-    # SERWER ONLINE
-    # ======================================
+    # --------------------------------------
+    # GRACZE
+    # --------------------------------------
 
-    if data.get("online") is True:
+    players = data.get(
+        "players",
+        {}
+    )
 
-        players = data.get(
-            "players",
-            {}
-        )
+    online = players.get(
+        "online",
+        0
+    )
 
-        online = players.get(
-            "online",
-            0
-        )
+    maximum = players.get(
+        "max",
+        0
+    )
 
-        maximum = players.get(
-            "max",
-            0
-        )
+    await players_channel.edit(
+        name=f"👥・ɢʀᴀᴄᴢᴇ: {online}/{maximum}"
+    )
 
-        try:
-
-            await players_channel.edit(
-                name=f"👥・ɢʀᴀᴄᴢᴇ: {online}/{maximum}"
-            )
-
-            print(
-                f"🟢 SERWER ONLINE | GRACZE: {online}/{maximum}"
-            )
-
-        except discord.Forbidden:
-
-            print(
-                "❌ Brak Manage Channels dla kanału graczy!"
-            )
-
-    # ======================================
-    # SERWER OFFLINE
-    # ======================================
-
-    else:
-
-        try:
-
-            await players_channel.edit(
-                name="👥・ɢʀᴀᴄᴢᴇ: 0"
-            )
-
-            print("🔴 SERWER OFFLINE")
-
-        except discord.Forbidden:
-
-            print(
-                "❌ Brak Manage Channels dla kanału graczy!"
-            )
+    print(
+        f"🟢 SERWER ONLINE | GRACZE: {online}/{maximum}"
+    )
 
 
 # ==========================================
@@ -212,10 +368,18 @@ async def update_channels():
 async def on_ready():
 
     print("--------------------------------------")
-    print(f"🤖 Bot: {bot.user}")
-    print(f"🌐 Minecraft: {SERVER}")
-    print(f"🆔 Bot ID: {bot.user.id}")
-    print("🟢 BOT DZIAŁA!")
+    print(
+        f"🤖 Bot: {bot.user}"
+    )
+
+    print(
+        f"🌐 Minecraft: {HOST}:{PORT}"
+    )
+
+    print(
+        "🟢 BOT DZIAŁA!"
+    )
+
     print("--------------------------------------")
 
     if not update_channels.is_running():
@@ -226,11 +390,5 @@ async def on_ready():
 # ==========================================
 # START
 # ==========================================
-
-if not TOKEN:
-
-    raise RuntimeError(
-        "❌ Brakuje DISCORD_TOKEN w Railway!"
-    )
 
 bot.run(TOKEN)
